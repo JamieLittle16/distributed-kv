@@ -6,27 +6,51 @@ All three core Raft subproblems are tackled separately: **leader election**, **l
 
 ## Architecture
 
+```mermaid
+flowchart TB
+    subgraph Clients
+        GRPC["gRPC API<br/>(tonic/prost)"]
+    end
+
+    subgraph App["Event Loop (app.rs)"]
+        SELECT["tokio::select!"]
+    end
+
+    subgraph Core["Raft Core (node.rs)"]
+        FSM["State Machine<br/>Follower | Candidate | Leader"]
+        PENDING["Pending Ops<br/>poll_events()"]
+    end
+
+    subgraph Storage
+        WAL["Write-Ahead Log<br/>(log.rs)"]
+        KV["KV Store<br/>(store.rs)"]
+    end
+
+    subgraph Transport
+        GRPC_T["GrpcTransport"]
+        SIM_T["SimulatedTransport"]
+    end
+
+    GRPC -->|"Propose"| SELECT
+    SELECT --> FSM
+    FSM --> PENDING
+    FSM --> WAL
+    PENDING -->|"committed"| KV
+    FSM -->|"RPCs"| Transport
+    SELECT -->|"heartbeats + poll"| FSM
 ```
-                  ┌─────────────┐
-                  │  gRPC API   │  (tonic/prost)
-                  │  PUT GET DEL│
-                  └──────┬──────┘
-                         │
-                  ┌──────▼──────┐
-                  │  Event Loop │  (tokio::select!)
-                  │  app.rs     │
-                  └──────┬──────┘
-           ┌─────────────┼─────────────┐
-           │             │             │
-    ┌──────▼──────┐ ┌────▼────┐ ┌─────▼─────┐
-    │  Raft Core  │ │  WAL   │ │  KV Store │
-    │  node.rs    │ │ log.rs │ │ store.rs  │
-    └──────┬──────┘ └────────┘ └───────────┘
-           │
-    ┌──────▼──────┐
-    │  Transport  │  (PeerTransport trait)
-    │  gRPC | Sim │
-    └─────────────┘
+
+### Raft state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> Follower
+    Follower --> Candidate : election timeout
+    Candidate --> Leader : wins majority
+    Candidate --> Follower : discovers leader\nor higher term
+    Leader --> Follower : discovers higher term
+    Leader --> Leader : heartbeat + replicate
+    Follower --> Follower : heartbeat received
 ```
 
 ### Transport layer
@@ -49,6 +73,31 @@ The Raft state machine is an async event loop that processes three kinds of even
 - **`Propose`** — only valid on the leader. The command is appended to the local log and `AppendEntries` is sent to every follower in parallel. Once a majority acknowledges, the entry is committed and applied to the state machine.
 
 Elections and proposals are non-blocking: spawned tasks run in parallel, and a `poll_events()` method resolves them as they complete. This keeps the main loop responsive and avoids deadlocks in the simulated test harness.
+
+### Write path
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant L as Leader
+    participant F1 as Follower A
+    participant F2 as Follower B
+
+    C->>L: Put("key", "value")
+    L->>L: Append to local log
+    L->>F1: AppendEntries(entry)
+    L->>F2: AppendEntries(entry)
+    F1-->>L: ack
+    F2-->>L: ack
+    Note over L: Majority reached
+    L->>L: Commit entry
+    L->>L: Apply to state machine
+    L-->>C: OK
+    L->>F1: Heartbeat (leader_commit)
+    L->>F2: Heartbeat (leader_commit)
+    F1->>F1: Commit + apply
+    F2->>F2: Commit + apply
+```
 
 ### Persistence
 
