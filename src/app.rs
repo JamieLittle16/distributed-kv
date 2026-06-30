@@ -79,8 +79,11 @@ impl App {
         });
 
         loop {
+            let election_deadline = raft_node.next_election_check();
+            let poll_interval = tokio::time::Duration::from_millis(10);
+
             tokio::select! {
-                _deadline = tokio::time::sleep_until(raft_node.next_election_check()) => {
+                _deadline = tokio::time::sleep_until(election_deadline) => {
                     raft_node.step(RaftEvent::ElectionTimeout).await?;
                 }
 
@@ -112,6 +115,10 @@ impl App {
                 _ = tokio::signal::ctrl_c() => {
                     info!("Shutting down...");
                     break;
+                }
+
+                _ = tokio::time::sleep(poll_interval) => {
+                    raft_node.poll_events().await?;
                 }
             }
 

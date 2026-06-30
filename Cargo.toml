@@ -7,6 +7,10 @@ edition = "2021"
 name = "server"
 path = "src/bin/server.rs"
 
+[[bin]]
+name = "demo"
+path = "src/bin/demo.rs"
+
 [dependencies]
 tokio = { version = "1", features = ["full"] }
 tonic = "0.12"
