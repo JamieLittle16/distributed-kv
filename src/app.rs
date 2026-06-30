@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tokio::sync::mpsc;
 use tonic::transport::Server;
@@ -10,7 +11,9 @@ use crate::kv::KvStore;
 use crate::proto::{
     kv_server::KvServer as KvGrpcServer, raft_server::RaftServer as RaftGrpcServer,
 };
+use crate::raft::grpc_transport::GrpcTransport;
 use crate::raft::node::{CommittedEntry, RaftEvent, RaftNode};
+use crate::raft::PeerTransport;
 use crate::server::kv_service::KvGrpcService;
 use crate::server::raft_service::RaftGrpcService;
 use crate::server::AppEvent;
@@ -45,10 +48,13 @@ impl App {
 
         let wal_path = self.wal_dir.join(format!("{}.wal", self.id));
 
+        let transport: Arc<dyn PeerTransport> =
+            Arc::new(GrpcTransport::new(self.peer_addrs.clone()));
+
         let mut raft_node = RaftNode::new(
             self.id.clone(),
             peer_ids,
-            self.peer_addrs.clone(),
+            transport,
             Some(&wal_path),
             commit_tx,
         )?;
@@ -112,6 +118,7 @@ impl App {
             if raft_node.is_leader() {
                 raft_node.send_heartbeats_on_leader().await?;
             }
+            raft_node.poll_events().await?;
         }
 
         Ok(())

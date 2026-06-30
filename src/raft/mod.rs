@@ -1,12 +1,16 @@
 use async_trait::async_trait;
 
+pub mod grpc_transport;
 pub mod log;
 pub mod node;
 pub mod rpc;
+pub mod sim_transport;
+pub mod transport;
 
 pub use log::Log;
 pub use node::*;
 pub use rpc::*;
+pub use transport::PeerTransport;
 
 #[async_trait]
 pub trait RaftClient: Send + Sync {
